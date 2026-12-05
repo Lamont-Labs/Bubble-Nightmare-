@@ -1,3 +1,4 @@
+import { advanceTrial, beginTrial, CAST_RANGE, distance, FARMSTEAD_KEY, LANTERN, WARDEN, type Trial } from "./encounter";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Ray } from "@babylonjs/core/Culling/ray";
@@ -7,10 +8,10 @@ import { createFarm, FAMILY_MEMBERS, LIMIT, obstacles, SPAWN, WISP_SAVE_KEY } fr
 
 export const SAVE_KEY = "hollow-harvest:foundation:v1";
 export type Mode = "webgl" | "webgpu";
-export type NearbyAction = { id: string; kind: "wisp" | "family"; label: string };
+export type NearbyAction = { id: string; kind: "wisp" | "family" | "hearth" | "cast"; label: string };
 export type Dialogue = { speaker: string; text: string };
 export type Guidance = { name: string; distance: number; angle: number };
-export type Stats = { fps: number; ms: number; backend: string; notice: string; location: string; wisps: number; totalWisps: number; nearby: NearbyAction | null; dialogue: Dialogue | null; guidance: Guidance | null };
+export type Stats = { fps: number; ms: number; backend: string; notice: string; location: string; wisps: number; totalWisps: number; nearby: NearbyAction | null; dialogue: Dialogue | null; guidance: Guidance | null; trial: Trial };
 type Checkpoint = typeof SPAWN;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 const TAU = Math.PI * 2;
@@ -107,6 +108,11 @@ export async function startGame(
     const farm=createFarm(scene);
     const collected=restoreWisps(new Set(farm.wisps.map(wisp=>wisp.id)));
     for(const wisp of farm.wisps) if(collected.has(wisp.id)) wisp.root.setEnabled(false);
+    let cleared=false;
+    try {cleared=localStorage.getItem(FARMSTEAD_KEY)==="1";} catch { /* Storage may be disabled. */ }
+    let trial=beginTrial(collected.size===farm.wisps.length,cleared);
+    let trialDirty=false;
+    farm.stage(trial,0,initial.x,initial.z);
     let nearby: NearbyAction | null = null;
     let dialogue: Dialogue | null = null;
     let dialogueExpiresAt = 0;
@@ -135,8 +141,9 @@ export async function startGame(
     };
     let progressDirty=false;
     const saveProgress=()=>{
-      if(!progressDirty) return;
-      try {localStorage.setItem(WISP_SAVE_KEY,JSON.stringify([...collected]));progressDirty=false;storageError=false;}
+      if(!progressDirty && !trialDirty) return;
+      try {if(progressDirty){localStorage.setItem(WISP_SAVE_KEY,JSON.stringify([...collected]));progressDirty=false;}
+        if(trialDirty){localStorage.setItem(FARMSTEAD_KEY,"1");trialDirty=false;}storageError=false;}
       catch {storageError=true;}
     };
     const blur=()=>{reset();save();saveProgress();};
@@ -156,7 +163,8 @@ export async function startGame(
     window.addEventListener("pagehide",blur,opts);
     document.addEventListener("visibilitychange",()=>{if(document.hidden) blur();},opts);
     document.addEventListener("focusin",e=>{if(e.target instanceof HTMLElement && e.target.closest("button,select,input,textarea,summary")) reset();},opts);
-    interactButton.addEventListener("click",()=>{if(nearby) actionPressed=true;},opts);
+    interactButton.addEventListener("pointerdown",e=>e.preventDefault(),opts);
+    interactButton.addEventListener("click",()=>{ if(nearby){actionPressed=true;surface.focus({preventScroll:true});} },opts);
     function updateStick(e:PointerEvent) {
       const dx=e.clientX-cx,dy=cy-e.clientY,d=Math.hypot(dx,dy);
       if(d<5) setStick(0,0);
@@ -195,7 +203,7 @@ export async function startGame(
     const backend=renderer instanceof Engine ? "WebGL" : "WebGPU";
     const publishStats=()=>onStats({
       fps,ms,backend,notice,location:placeName(x,z),
-      wisps:collected.size,totalWisps:farm.wisps.length,nearby,dialogue,guidance,
+      wisps:collected.size,totalWisps:farm.wisps.length,nearby,dialogue,guidance,trial,
     });
     publishStats();
     renderer.runRenderLoop(()=>{
@@ -234,16 +242,35 @@ export async function startGame(
        const candidate=candidates
          .sort((a,b)=>Math.hypot(a.x-x,a.z-z)-Math.hypot(b.x-x,b.z-z))[0];
        const actionTarget=candidate && Math.hypot(candidate.x-x,candidate.z-z)<3.1 ? candidate : undefined;
-       const nextNearby=actionTarget ? {id:actionTarget.id,kind:actionTarget.kind,label:actionTarget.label} : null;
+       const player={x,z};
+       const previousTrial=trial;
+       const ritual=trial.phase==="return"&&distance(player,LANTERN)<2.55;
+       const cast=trial.phase==="opening"&&distance(player,WARDEN)<CAST_RANGE;
+       const inFight=trial.phase==="warning"||trial.phase==="opening"||trial.phase==="regroup";
+       const press=actionPressed;
+       trial=advanceTrial(trial,dt,player,press,collected.size===farm.wisps.length);
+       farm.stage(trial,time,x,z);
+       if(trial.phase!==previousTrial.phase){
+         if(trial.phase==="cleared"){trialDirty=true;saveProgress();}
+         if(trial.phase!=="gather") { notice=""; guidance=null; }
+         if(trial.phase==="warning") dialogue=null;
+         publishStats();
+       }
+       const nextNearby:NearbyAction|null=trial.phase==="opening" && distance(player,WARDEN)<CAST_RANGE
+         ? {id:"warden-cast",kind:"cast",label:"Cast ember"}
+         : trial.phase==="return" && distance(player,LANTERN)<2.55
+         ? {id:"hearth",kind:"hearth",label:"Light the hearth"}
+         : !inFight && trial.phase!=="warning" && actionTarget ? {id:actionTarget.id,kind:actionTarget.kind,label:actionTarget.label} : null;
        if(nextNearby?.id!==nearby?.id || nextNearby?.kind!==nearby?.kind){
          nearby=nextNearby;
          interactButton.hidden=!nearby;
-         interactButton.textContent=nearby ? `${nearby.kind==="wisp"?"Gather":"Talk to"} ${nearby.label} · F` : "Interact";
+         interactButton.textContent=nearby ? `${nearby.kind==="wisp"?"Gather ":nearby.kind==="family"?"Talk to ":""}${nearby.label} · F` : "Interact";
          publishStats();
        }
        if(actionPressed){
          actionPressed=false;
-         if(actionTarget?.kind==="wisp"){
+         if(ritual||cast||inFight){ /* The trial consumed this input. */ }
+         else if(actionTarget?.kind==="wisp"){
            collected.add(actionTarget.id);
            actionTarget.root.setEnabled(false);
            progressDirty=true;
@@ -254,9 +281,8 @@ export async function startGame(
            if(member){
              dialogue={
                speaker:member.name,
-               text:collected.size===farm.wisps.length
-                 ? "The lights are home. And so are we."
-                 : member.line,
+               text:trial.phase==="cleared" ? "The field is ours again. We face whatever comes next together."
+                 : collected.size===farm.wisps.length ? "Bring the embers to the hearth. Stay close when it wakes." : member.line,
              };
              dialogueExpiresAt=time+4.5;
              publishStats();
@@ -282,7 +308,7 @@ export async function startGame(
            name:nextEmber.name,
            distance:Math.hypot(nextEmber.x-x,nextEmber.z-z),
            angle:Math.atan2(nextEmber.x-x,nextEmber.z-z)-camYaw,
-         } : null;
+         } : trial.phase==="return"?{name:"Family Hearth",distance:distance({x,z},LANTERN),angle:Math.atan2(LANTERN.x-x,LANTERN.z-z)-camYaw}:null;
          if(storageError) notice="Progress could not be saved in this browser.";
          publishStats();
         statTime=0;frames=0;frameTime=0;lastLocation=location;

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { startGame } from './game/runtime';
+import { startGame, type Mode, type Stats } from './game/runtime';
+import { beginTrial } from './game/encounter';
 
-type Mode = 'webgl' | 'webgpu';
-type Stats = { fps: number; ms: number; backend: string; notice: string; location: string; wisps: number; totalWisps: number; nearby: { id: string; kind: 'wisp' | 'family'; label: string } | null; dialogue: { speaker: string; text: string } | null; guidance: { name: string; distance: number; angle: number } | null };
 
 const MODE_KEY = 'hollow-harvest:renderer';
 const hasWebGPU = typeof navigator !== 'undefined' && 'gpu' in navigator;
@@ -22,7 +21,7 @@ function App() {
   const stickRef = useRef<HTMLDivElement>(null);
   const interactRef = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [stats, setStats] = useState<Stats>({ fps: 0, ms: 0, backend: 'waking', notice: '', location: 'The Hollow', wisps: 0, totalWisps: 3, nearby: null, dialogue: null, guidance: null });
+  const [stats, setStats] = useState<Stats>({ fps: 0, ms: 0, backend: 'waking', notice: '', location: 'The Hollow', wisps: 0, totalWisps: 3, nearby: null, dialogue: null, guidance: null, trial: beginTrial(false,false) });
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const [help, setHelp] = useState(false);
@@ -64,6 +63,15 @@ function App() {
   }, []);
 
   const fps = Math.round(stats.fps);
+  const {phase,strikes,guard}=stats.trial;
+  const instructions={
+    gather:"Follow the ember trail.",
+    return:"Bring the embers to the family hearth.",
+    warning:"Move out of the marked circle.",
+    opening:"The Warden is exposed. Cast now!",
+    regroup:"The hearth still burns. Relight it to try again.",
+    cleared:"The Warden is gone. The Farmstead is safe.",
+  };
 
   return (
     <main className="hh-root" data-testid="game-root">
@@ -97,11 +105,15 @@ function App() {
           <p key={stats.location} className="hh-loc hh-loc-anim mt-2 flex items-center gap-2" data-testid="text-location">
             <span className="hh-dot" aria-hidden /> {stats.location}
           </p>
-          <div className={`hh-panel hh-objective mt-4 px-3 py-2${stats.wisps === stats.totalWisps ? ' hh-objective-complete' : ''}`} data-testid="panel-objective" aria-live="off">
-            <span className="hh-eyebrow">{stats.wisps === stats.totalWisps ? 'The field remembers' : 'The first harvest'}</span>
-            <span className="hh-objective-count"><b data-testid="text-wisp-count">{stats.wisps}</b><span className="opacity-40"> / </span>{stats.totalWisps} lost embers</span>
+          <div className={`hh-panel hh-objective mt-4 px-3 py-2${phase === 'cleared' ? ' hh-objective-complete' : ''}`} data-testid="panel-objective" aria-live="off">
+            <span className="hh-eyebrow">{phase === 'cleared' ? 'Farmstead cleared' : phase === 'warning' || phase === 'opening' ? 'The Hollow Warden' : 'The first harvest'}</span>
+            {(phase === 'gather' || phase === 'return') && <span className="hh-objective-count"><b data-testid="text-wisp-count">{stats.wisps}</b><span className="opacity-40"> / </span>{stats.totalWisps} lost embers</span>}
+            {(phase === 'warning' || phase === 'opening') && <span className="hh-trial-meter" aria-label={`Warden ward ${3-strikes} of 3, your guard ${guard} of 3`}>
+              <span>Ward <b data-testid="warden-ward">{3-strikes}</b>/3</span><span>Guard <b data-testid="player-guard">{guard}</b>/3</span>
+            </span>}
+            <span className={`hh-trial-copy hh-trial-${phase}`} data-testid="trial-phase" data-phase={phase} role="status">{instructions[phase]}</span>
             {stats.guidance && <span className="hh-guidance" data-testid="text-guidance"><span className="hh-guide-arrow" style={{ transform: `rotate(${stats.guidance.angle}rad)` }} aria-hidden>↑</span><span>Next: {stats.guidance.name} · {Math.round(stats.guidance.distance)}m</span></span>}
-            {stats.wisps === stats.totalWisps && <span className="hh-objective-finish" data-testid="text-harvest-complete">The Hollow remembers its own.</span>}
+
           </div>
         </div>
         <div className="hh-controls pointer-events-auto flex flex-col items-end gap-2">
@@ -139,12 +151,12 @@ function App() {
             <li>On touch: left stick moves, drag elsewhere looks, tap the nearby prompt</li>
             <li><kbd>H</kbd> toggles these notes</li>
           </ul>
-          <p className="mt-4 text-[11px] opacity-60">Find the three lost embers near the barn, rows, and well, then talk to your family at the lantern circle. Your harvest is saved automatically.</p>
+          <p className="mt-4 text-[11px] opacity-60">Find the three lost embers near the barn, rows, and well, then light the hearth. Move outside each danger ring and cast while the Warden is exposed. Your embers and victory are saved automatically.</p>
           <button className="hh-btn mt-3 -ml-3" onClick={() => { setHelp(false); canvasRef.current?.focus(); }} data-testid="button-close-help">Back to the field</button>
         </div>
       )}
 
-      <div ref={stickRef} className="hh-stick" style={{ display: touch ? 'block' : 'none' }} aria-label="Movement joystick" data-testid="control-joystick">
+      <div ref={stickRef} className="hh-stick" style={{ display: touch ? 'block' : 'none' }} aria-label="Movement joystick" data-testid="control-joystick" onPointerDown={() => setLookHint(false)}>
         <div className="hh-knob" />
       </div>
 
@@ -155,7 +167,7 @@ function App() {
         </div>
       )}
 
-      {touch && lookHint && (
+      {touch && lookHint && phase === 'gather' && !stats.nearby && (
         <p className="hh-hint hh-eyebrow pointer-events-none absolute right-6 text-right" style={{ bottom: 'max(36px, env(safe-area-inset-bottom))' }} data-testid="text-look-hint">
           Drag here to look
         </p>

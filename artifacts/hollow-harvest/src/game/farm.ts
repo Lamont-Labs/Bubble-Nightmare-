@@ -1,3 +1,4 @@
+import { BURST_RADIUS, LANTERN, WARDEN, type Trial } from "./encounter";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
@@ -36,6 +37,7 @@ export const obstacles: Obstacle[] = [
   { x: 0, z: -29, w: 26, d: 0.5 },
   { x: -13, z: -22, w: 0.5, d: 14 },
   { x: 13, z: -22, w: 0.5, d: 14 },
+  { ...LANTERN, w: 0.72, d: 0.72, height: 0.95 },
   ...FAMILY_MEMBERS.map(({ x, z }) => ({ x, z, w: 0.55, d: 0.55, height: 2.6 })),
 ];
 
@@ -361,7 +363,51 @@ export function createFarm(scene: Scene) {
     return {...member,root,chest};
   });
   const shadow=sphere(0,0.025,0,1.35,"#1a2327",false,false);shadow.scaling.y=0.028;
-  return { actor, wisps, family, pose(stride:number, phase:number, time=0, playerX=0, playerZ=0) {
+  const brazier=new TransformNode("hearth-brazier",scene);
+  brazier.position.set(LANTERN.x,0,LANTERN.z);
+  part(brazier,0,0.27,0,0.22,0.54,0.22,"#5c4138");
+  part(brazier,0,0.66,0,0.68,0.28,0.68,"#5c4138");
+  const hearth=sphere(0,0,0,0.65,"#ffad59",true,false);
+  hearth.parent=brazier;hearth.position.y=0.88;
+  const warden=new TransformNode("hollow-warden",scene);
+  warden.position.set(WARDEN.x,0,WARDEN.z);
+  for(let i=0;i<7;i++){
+    const cloak=part(warden,0,1.16+i*0.22,0,1.6-i*0.126,0.31,0.58,"#34233f");
+    cloak.rotation.y=i*0.24;
+  }
+  part(warden,0,2.76,0,0.94,0.58,0.64,"#4c3155");
+  const core=sphere(0,0,0,0.52,"#ffd88c",true,false);
+  core.parent=warden;core.position.set(0,1.9,0.41);
+  for(const side of [-1,1]){
+    const antler=part(warden,side*0.51,3.19,0,0.17,0.83,0.16,"#967197");
+    antler.rotation.z=-side*0.53;
+    const eye=sphere(0,0,0,0.17,"#ea8dff",true,false);
+    eye.parent=warden;eye.position.set(side*0.21,2.77,0.34);
+  }
+  const ringMesh=(name:string,d:number,c:string)=>place(CreateTorus(name,{diameter:d,thickness:0.065,tessellation:48},scene),0,0.08,0,c,true,false);
+  const wakeRing=ringMesh("hearth-sigil",2.6,"#ffd385");
+  wakeRing.position.set(LANTERN.x,0.08,LANTERN.z);
+  const dangerRing=ringMesh("strike-boundary",2*BURST_RADIUS,"#ff675f");
+  const timerRing=ringMesh("strike-countdown",2*BURST_RADIUS,"#ffaf84");
+  function stage(trial:Trial,t:number,x:number,z:number){
+    const active=trial.phase==="opening"||trial.phase==="warning";
+    warden.setEnabled(active);
+    if(active){
+      warden.position.y=0.12+Math.sin(t*2.8)*0.13;
+      warden.rotation.y=Math.atan2(x-WARDEN.x,z-WARDEN.z);
+    }
+    core.setEnabled(trial.phase==="opening");
+    wakeRing.setEnabled(trial.phase==="return");
+    hearth.setEnabled(trial.phase!=="gather");
+    hearth.scaling.y=1.26+0.15*Math.sin(t*9);
+    for(const mesh of [dangerRing,timerRing]) {
+      mesh.setEnabled(trial.phase==="warning"&&trial.target!==null);
+      if(trial.target) mesh.position.set(trial.target.x,0.105,trial.target.z);
+    }
+    const contraction=Math.max(0.035,trial.left/2.1);
+    timerRing.scaling.set(contraction,1,contraction);
+  }
+  return { actor, wisps, family, stage, pose(stride:number, phase:number, time=0, playerX=0, playerZ=0) {
     shadow.position.x=actor.position.x;shadow.position.z=actor.position.z;
     torso.position.y=1.24+Math.sin(phase*2)*stride*0.035;
     limbs.forEach(({arm,leg},i)=>{ const wave=Math.sin(phase+i*Math.PI)*stride;leg.rotation.x=wave*0.61;arm.rotation.x=-wave*0.48; });
