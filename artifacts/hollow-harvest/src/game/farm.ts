@@ -1,4 +1,10 @@
-import { BURST_RADIUS, LANTERN, WARDEN, type Trial } from "./encounter";
+import { createOldBarn } from "./oldBarn";
+import { createHarvestKeeper } from "./harvestKeeper";
+import { createStoneWell } from "./stoneWell";
+import { createEmberArt } from "./emberArt";
+import { dodgePose } from "./dodgePose";
+import { createWardenArt } from "./wardenArt";
+import { BURST_RADIUS, LANTERN, needsHearth, type Trial } from "./encounter";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
@@ -162,36 +168,11 @@ export function createFarm(scene: Scene) {
     if(Math.abs(x)<2.6) continue;
     const m=box(x,0.022,z,0.2+rand()*0.65,0.032,0.12+rand()*0.4,i%2?"#394239":"#252f2d"); m.rotation.y=rand()*6;
   }
-  // Barn, plank cladding, gabled roof and lit windows.
-  box(0,2.4,15,13,4.8,10,"#51302e");
-  for (let x=-6.35;x<6.5;x+=0.45) box(x,2.45,9.94,0.075,4.68,0.11,"#3b282b");
-  for (const dir of [-1,1]) {
-    const roof=box(dir*3.52,6.05,15,7.85,0.24,11.15,"#303849"); roof.rotation.z=-dir*0.47;
-    const trim=box(dir*3.52,6.04,9.38,7.85,0.25,0.19,"#646367"); trim.rotation.z=-dir*0.47;
-    box(dir*6.34,2.5,9.79,0.27,5,0.29,"#a38a6a");
-    place(MeshBuilder.CreateBox("lit-window",{width:1.24,height:1.15,depth:0.12},scene),dir*3.92,3.06,9.79,"#ffbd60",true);
-    box(dir*3.92,3.06,9.67,0.10,1.15,0.14,"#422c24");
-    box(dir*3.92,3.06,9.66,1.24,0.10,0.14,"#422c24");
-  }
-  const gable=cone(0,5.66,15,13.05,2.1,"#51302e",0,4); gable.scaling.z=0.77;
-  box(0,1.53,9.78,3.35,3.04,0.22,"#30262b");
-  for (const dir of [-1,1]) {
-    const brace=box(dir*0.76,1.56,9.63,0.15,3.28,0.1,"#886949");brace.rotation.z=dir*0.48;
-  }
-  for(let i=0;i<92;i++){
-    const x=-6.15+rand()*12.3,y=0.4+rand()*4.1;
-    box(x,y,9.865,0.16+rand()*0.72,0.012,0.014,i%3?"#422c29":"#694438");
-  }
-  for(let i=0;i<12;i++){
-    const x=-5.9+rand()*11.8,y=0.55+rand()*3.8;
-    const knot=sphere(x,y,9.855,0.085,"#442d2a",false,true);
-    knot.scaling.set(1.5,0.42,0.12);
-  }
+  createOldBarn(scene);
+  // Preserve the original random stream for the unchanged pumpkin and tree placements.
+  for (let i=0;i<300;i++) rand();
   // Well, pumpkin beds, tree line and fences.
-  cone(-14,0.48,2,2.8,0.96,"#5f6570",2.7,10);
-  cone(-14,0.95,2,2.18,0.08,"#141d2a",2.18,10);
-  for(const dx of [-1.1,1.1]) box(-14+dx,1.7,2,0.16,2.6,0.16,"#766448");
-  cone(-14,3.0,2,3.16,0.95,"#293440",0,4).rotation.y=Math.PI/4;
+  createStoneWell(scene, -14, 2);
   for(const side of [-1,1]){
     for(let row=0;row<5;row++) {
       const x=side*(5+row*1.65);box(x,0.03,-14,0.92,0.06,16,"#3e322e");
@@ -249,42 +230,15 @@ export function createFarm(scene: Scene) {
   });
 
   const actor = new TransformNode("scarecrow",scene);
+  // Pelvis-space render pivot. The authoritative root stays tall and follows collision.
+  const stance = new TransformNode("scarecrow-dodge-stance",scene);
+  stance.parent=actor;stance.position.y=.89;
+  const skin = new TransformNode("scarecrow-visual-rig",scene);
+  skin.parent=stance;skin.position.y=-.89;
   function part(parent: TransformNode, x:number,y:number,z:number,w:number,h:number,d:number,c:string) {
     const m=place(MeshBuilder.CreateBox("scarecrow-part",{width:w,height:h,depth:d},scene),x,y,z,c,false,false);m.parent=parent;return m;
   }
-  const torso=part(actor,0,1.24,0,0.64,0.76,0.39,"#6e4c63");
-  for(const side of [-1,1]){
-    part(actor,side*0.19,1.17,-0.21,0.08,0.65,0.04,"#a77848").rotation.z=side*0.15;
-    part(actor,side*0.21,1.60,0,0.12,0.15,0.46,"#b98b53");
-  }
-  part(actor,0,0.96,0,0.68,0.10,0.43,"#ae7451");
-  const head=sphere(0,1.88,0,0.61,"#a48052",false,false);head.parent=actor;head.scaling.set(1,1.08,0.88);
-  for(const s of [-1,1]){
-    const eye=sphere(s*0.12,1.92,0.252,0.12,"#ffc371",true,false);eye.parent=actor;eye.scaling.set(0.9,1.12,0.35);
-  }
-  const brim=place(MeshBuilder.CreateCylinder("hat-brim",{diameter:0.96,height:0.08,tessellation:9},scene),0,2.13,0,"#30283b",false,false);brim.parent=actor;brim.rotation.z=-0.12;
-  const hat=place(MeshBuilder.CreateCylinder("hat-crown",{diameterTop:0.32,diameterBottom:0.58,height:0.35,tessellation:7},scene),0.03,2.27,0,"#493544",false,false);hat.parent=actor;hat.rotation.z=-0.14;
-  const scarf=part(actor,0.28,1.59,-0.23,0.43,0.15,0.06,"#a9423c"); scarf.rotation.z=-0.25;
-  part(actor,-0.22,1.34,-0.22,0.22,0.24,0.035,"#403541");
-  for(let i=0;i<5;i++){
-    const stitch=part(actor,-0.30+i*0.04,1.21,-0.245,0.018,0.052,0.012,"#c59a62");
-    stitch.rotation.z=0.32;
-  }
-  for(let i=0;i<7;i++){
-    const angle=i*Math.PI*2/7;
-    const straw=cone(Math.cos(angle)*0.25,1.99+Math.sin(i*1.9)*0.05,-0.16+Math.sin(angle)*0.12,0.09,0.26,i%2?"#bc884d":"#d3a563",0.01,5);
-    straw.parent=actor;straw.position.set(Math.cos(angle)*0.25,1.99+Math.sin(i*1.9)*0.05,-0.16+Math.sin(angle)*0.12);
-    straw.rotation.z=-Math.cos(angle)*0.62;
-  }
-  const limbs = [-1,1].map(side=>{
-    const arm=new TransformNode("arm",scene);arm.parent=actor;arm.position.set(side*0.39,1.48,0);arm.rotation.z=side*0.26;
-    part(arm,0,-0.26,0,0.20,0.61,0.20,"#725268");
-    part(arm,0,-0.62,0,0.16,0.16,0.16,"#b58d58");
-    const leg=new TransformNode("leg",scene);leg.parent=actor;leg.position.set(side*0.18,0.89,0);
-    part(leg,0,-0.32,0,0.24,0.69,0.26,"#524860");
-    part(leg,0,-0.76,0.07,0.27,0.23,0.41,"#2c2935");
-    return {arm,leg};
-  });
+  const {torso,scarf,limbs}=createHarvestKeeper(scene,skin);
   const family = FAMILY_MEMBERS.map(member => {
     const root = new TransformNode(`family-${member.id}`,scene);
     root.position.set(member.x,0,member.z);
@@ -369,35 +323,16 @@ export function createFarm(scene: Scene) {
   part(brazier,0,0.66,0,0.68,0.28,0.68,"#5c4138");
   const hearth=sphere(0,0,0,0.65,"#ffad59",true,false);
   hearth.parent=brazier;hearth.position.y=0.88;
-  const warden=new TransformNode("hollow-warden",scene);
-  warden.position.set(WARDEN.x,0,WARDEN.z);
-  for(let i=0;i<7;i++){
-    const cloak=part(warden,0,1.16+i*0.22,0,1.6-i*0.126,0.31,0.58,"#34233f");
-    cloak.rotation.y=i*0.24;
-  }
-  part(warden,0,2.76,0,0.94,0.58,0.64,"#4c3155");
-  const core=sphere(0,0,0,0.52,"#ffd88c",true,false);
-  core.parent=warden;core.position.set(0,1.9,0.41);
-  for(const side of [-1,1]){
-    const antler=part(warden,side*0.51,3.19,0,0.17,0.83,0.16,"#967197");
-    antler.rotation.z=-side*0.53;
-    const eye=sphere(0,0,0,0.17,"#ea8dff",true,false);
-    eye.parent=warden;eye.position.set(side*0.21,2.77,0.34);
-  }
+  const warden=createWardenArt(scene);
+  const castFX=createEmberArt(scene);
   const ringMesh=(name:string,d:number,c:string)=>place(CreateTorus(name,{diameter:d,thickness:0.065,tessellation:48},scene),0,0.08,0,c,true,false);
   const wakeRing=ringMesh("hearth-sigil",2.6,"#ffd385");
   wakeRing.position.set(LANTERN.x,0.08,LANTERN.z);
   const dangerRing=ringMesh("strike-boundary",2*BURST_RADIUS,"#ff675f");
   const timerRing=ringMesh("strike-countdown",2*BURST_RADIUS,"#ffaf84");
   function stage(trial:Trial,t:number,x:number,z:number){
-    const active=trial.phase==="opening"||trial.phase==="warning";
-    warden.setEnabled(active);
-    if(active){
-      warden.position.y=0.12+Math.sin(t*2.8)*0.13;
-      warden.rotation.y=Math.atan2(x-WARDEN.x,z-WARDEN.z);
-    }
-    core.setEnabled(trial.phase==="opening");
-    wakeRing.setEnabled(trial.phase==="return");
+    warden.draw(trial,t,x,z);
+    wakeRing.setEnabled(needsHearth(trial.phase));
     hearth.setEnabled(trial.phase!=="gather");
     hearth.scaling.y=1.26+0.15*Math.sin(t*9);
     for(const mesh of [dangerRing,timerRing]) {
@@ -407,10 +342,22 @@ export function createFarm(scene: Scene) {
     const contraction=Math.max(0.035,trial.left/2.1);
     timerRing.scaling.set(contraction,1,contraction);
   }
-  return { actor, wisps, family, stage, pose(stride:number, phase:number, time=0, playerX=0, playerZ=0) {
+  return { actor, wisps, family, stage, releaseEmber(x:number,z:number){
+    const target=warden.hearthPoint();
+    const aim=Math.atan2(target.x-x,target.z-z);
+    const source=new Vector3(x+.43*Math.cos(aim)+.29*Math.sin(aim),1.47,z-.43*Math.sin(aim)+.29*Math.cos(aim));
+    castFX.launch(source,target);
+  }, drawEmber(dt:number){return castFX.draw(dt);}, pose(stride:number, phase:number, time=0, playerX=0, playerZ=0, dodgeBlend=0, castBlend=0) {
     shadow.position.x=actor.position.x;shadow.position.z=actor.position.z;
-    torso.position.y=1.24+Math.sin(phase*2)*stride*0.035;
-    limbs.forEach(({arm,leg},i)=>{ const wave=Math.sin(phase+i*Math.PI)*stride;leg.rotation.x=wave*0.61;arm.rotation.x=-wave*0.48; });
+    const p=dodgePose(dodgeBlend,stride,phase);
+    stance.rotation.x=p.pitch;stance.position.y=.89+p.drop;
+    torso.position.y=1.24+p.torsoBob;
+    scarf.rotation.x=p.scarfPitch;scarf.rotation.z=p.scarfRoll;
+    limbs.forEach(({arm,leg},i)=>{
+      arm.rotation.x=i===1?p.armPitch[i]*(1-castBlend)-1.23*castBlend:p.armPitch[i];
+      arm.rotation.z=p.armRoll[i]+(i===1?.30*castBlend:0);
+      leg.rotation.x=p.legPitch[i];leg.rotation.z=p.legRoll[i];
+    });
     wisps.forEach(wisp=>{
       wisp.root.position.y=Math.sin(time*1.5+wisp.phase)*0.13;
       wisp.ring.rotation.y=time*0.55+wisp.phase;

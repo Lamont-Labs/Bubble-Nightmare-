@@ -19,6 +19,7 @@ function initialMode(): Mode {
 function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stickRef = useRef<HTMLDivElement>(null);
+  const dodgeRef = useRef<HTMLButtonElement>(null);
   const interactRef = useRef<HTMLButtonElement>(null);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [stats, setStats] = useState<Stats>({ fps: 0, ms: 0, backend: 'waking', notice: '', location: 'The Hollow', wisps: 0, totalWisps: 3, nearby: null, dialogue: null, guidance: null, trial: beginTrial(false,false) });
@@ -42,12 +43,13 @@ function App() {
     const canvas = canvasRef.current;
     const stick = stickRef.current;
     const interactButton = interactRef.current;
-    if (!canvas || !stick || !interactButton) return;
+    const dodgeButton = dodgeRef.current;
+    if (!canvas || !stick || !interactButton || !dodgeButton) return;
     const ac = new AbortController();
     let dispose: (() => void) | null = null;
     setError('');
     setReady(false);
-    startGame(canvas, stick, interactButton, mode, (s) => { if (!ac.signal.aborted) { setStats(s); setReady(true); } }, ac.signal)
+    startGame(canvas, stick, interactButton, dodgeButton, mode, (s) => { if (!ac.signal.aborted) { setStats(s); setReady(true); } }, ac.signal)
       .then((d) => { if (ac.signal.aborted) d(); else dispose = d; })
       .catch((e: unknown) => { if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e)); });
     return () => { ac.abort(); dispose?.(); };
@@ -67,9 +69,10 @@ function App() {
   const instructions={
     gather:"Follow the ember trail.",
     return:"Bring the embers to the family hearth.",
-    warning:"Move out of the marked circle.",
+    warning:touch?"Move or dodge out of the marked circle.":"Move or press Space to dodge out of the marked circle.",
     opening:"The Warden is exposed. Cast now!",
-    regroup:"The hearth still burns. Relight it to try again.",
+    regroup:"Take a breath. Your embers are safe.",
+    retry:stats.nearby?.id==="hearth-retry"?"Relight the hearth when you’re ready.":"Follow the hearth marker to try again.",
     cleared:"The Warden is gone. The Farmstead is safe.",
   };
 
@@ -79,7 +82,7 @@ function App() {
         ref={canvasRef}
         className="hh-canvas"
         tabIndex={0}
-        aria-label="The Hollow Harvest game world. Drag to look, WASD or arrows to move, Q and E to orbit, Shift to sprint."
+        aria-label="The Hollow Harvest game world. Drag to look, WASD or arrows to move, Q and E to orbit, Shift to sprint, Space to dodge in combat."
         data-testid="canvas-game"
         onPointerDown={() => setLookHint(false)}
       />
@@ -106,13 +109,13 @@ function App() {
             <span className="hh-dot" aria-hidden /> {stats.location}
           </p>
           <div className={`hh-panel hh-objective mt-4 px-3 py-2${phase === 'cleared' ? ' hh-objective-complete' : ''}`} data-testid="panel-objective" aria-live="off">
-            <span className="hh-eyebrow">{phase === 'cleared' ? 'Farmstead cleared' : phase === 'warning' || phase === 'opening' ? 'The Hollow Warden' : 'The first harvest'}</span>
+            <span className="hh-eyebrow">{phase === 'cleared' ? 'Farmstead cleared' : phase === 'regroup' || phase === 'retry' ? 'Guard broken' : phase === 'warning' || phase === 'opening' ? 'The Hollow Warden' : 'The first harvest'}</span>
             {(phase === 'gather' || phase === 'return') && <span className="hh-objective-count"><b data-testid="text-wisp-count">{stats.wisps}</b><span className="opacity-40"> / </span>{stats.totalWisps} lost embers</span>}
             {(phase === 'warning' || phase === 'opening') && <span className="hh-trial-meter" aria-label={`Warden ward ${3-strikes} of 3, your guard ${guard} of 3`}>
               <span>Ward <b data-testid="warden-ward">{3-strikes}</b>/3</span><span>Guard <b data-testid="player-guard">{guard}</b>/3</span>
             </span>}
             <span className={`hh-trial-copy hh-trial-${phase}`} data-testid="trial-phase" data-phase={phase} role="status">{instructions[phase]}</span>
-            {stats.guidance && <span className="hh-guidance" data-testid="text-guidance"><span className="hh-guide-arrow" style={{ transform: `rotate(${stats.guidance.angle}rad)` }} aria-hidden>↑</span><span>Next: {stats.guidance.name} · {Math.round(stats.guidance.distance)}m</span></span>}
+            {stats.guidance && stats.nearby?.kind !== "hearth" && <span className="hh-guidance" data-testid="text-guidance"><span className="hh-guide-arrow" style={{ transform: `rotate(${stats.guidance.angle}rad)` }} aria-hidden>↑</span><span>Next: {stats.guidance.name} · {Math.round(stats.guidance.distance)}m</span></span>}
 
           </div>
         </div>
@@ -146,9 +149,9 @@ function App() {
             <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move</li>
             <li>Drag the field to look around</li>
             <li><kbd>Q</kbd> <kbd>E</kbd> orbit the camera</li>
-            <li>Hold <kbd>Shift</kbd> to sprint</li>
+            <li>Hold <kbd>Shift</kbd> to sprint. During the fight, hold a direction and press <kbd>Space</kbd> to dodge.</li>
             <li>Walk close to a family member or ember and press <kbd>F</kbd></li>
-            <li>On touch: left stick moves, drag elsewhere looks, tap the nearby prompt</li>
+            <li>On touch: left stick moves, drag elsewhere looks, tap the nearby prompt. Hold a direction while tapping Dodge.</li>
             <li><kbd>H</kbd> toggles these notes</li>
           </ul>
           <p className="mt-4 text-[11px] opacity-60">Find the three lost embers near the barn, rows, and well, then light the hearth. Move outside each danger ring and cast while the Warden is exposed. Your embers and victory are saved automatically.</p>
@@ -181,6 +184,10 @@ function App() {
         aria-label="Interact with the nearby character or lost ember"
         data-testid="button-gather"
       >Interact</button>
+
+      <button ref={dodgeRef} type="button" className="hh-dodge"
+        hidden={!touch || (phase !== 'warning' && phase !== 'opening')}
+        data-testid="button-dodge">Dodge</button>
 
       {!touch && (
         <p className="hh-eyebrow pointer-events-none absolute bottom-5 left-6 opacity-70">
